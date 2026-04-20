@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Feishu → MDX 转换器 | Meshy</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .code-area {
+      font-family: 'Monaco', 'Menlo', 'Consolas', 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+      tab-size: 2;
+    }
+    .code-area:focus { outline: none; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #1e1e2e; }
+    ::-webkit-scrollbar-thumb { background: #45475a; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #585b70; }
+    input:focus { outline: none; box-shadow: 0 0 0 2px #818cf8; }
+    .tag-pill {
+      padding: 3px 10px;
+      font-size: 11px;
+      border-radius: 999px;
+      border: 1.5px solid #cbd5e1;
+      color: #64748b;
+      background: white;
+      cursor: pointer;
+      transition: all 0.12s;
+      white-space: nowrap;
+    }
+    .tag-pill:hover { border-color: #818cf8; color: #4f46e5; }
+    .tag-pill.selected { border-color: #4f46e5; background: #eef2ff; color: #3730a3; font-weight: 600; }
+    /* Character count */
+    .char-count { font-size: 11px; font-weight: 500; transition: color 0.15s; font-variant-numeric: tabular-nums; }
+    .char-ok   { color: #94a3b8; }
+    .char-warn { color: #d97706; }
+    .char-over { color: #dc2626; font-weight: 700; }
+    /* Auto-reset button */
+    .btn-auto {
+      font-size: 10px;
+      padding: 1px 7px;
+      line-height: 1.7;
+      border-radius: 4px;
+      border: 1px solid #c7d2fe;
+      color: #6366f1;
+      background: #eef2ff;
+      cursor: pointer;
+      transition: all 0.12s;
+      white-space: nowrap;
+    }
+    .btn-auto:hover { background: #e0e7ff; border-color: #a5b4fc; }
+    /* Length bar */
+    .len-bar { height: 3px; border-radius: 2px; background: #f1f5f9; margin-top: 4px; overflow: hidden; }
+    .len-bar-fill { height: 100%; border-radius: 2px; transition: width 0.2s, background-color 0.2s; background: #e2e8f0; }
+    /* Google SERP preview */
+    .serp-card {
+      background: white;
+      border: 1px solid #dfe1e5;
+      border-radius: 8px;
+      padding: 10px 14px 12px;
+      max-width: 600px;
+      font-family: arial, sans-serif;
+    }
+    .serp-site { font-size: 14px; color: #202124; line-height: 1.3; }
+    .serp-url  { font-size: 12px; color: #4d5156; line-height: 1.3; }
+    .serp-title {
+      font-size: 20px;
+      line-height: 1.3;
+      margin-top: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .serp-title:not(.is-empty):hover { text-decoration: underline; }
+    .serp-desc {
+      font-size: 14px;
+      line-height: 1.57;
+      margin-top: 4px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 px-5 py-3 flex items-center justify-between shadow-sm flex-shrink-0">
+    <div>
+      <h1 class="text-base font-bold text-slate-800">Feishu → MDX 转换器</h1>
+      <p class="text-xs text-slate-400 mt-0.5">将飞书导出的 Markdown 转换为 GitHub 上传的 MDX 格式</p>
+    </div>
+    <span id="status" class="text-xs text-emerald-600 font-medium"></span>
+  </header>
+
+  <!-- Config Panel -->
+  <div class="bg-white border-b border-slate-200 px-5 py-3 flex-shrink-0">
+
+    <!-- Row 0 (NEW): Title + Meta Description -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="text-xs font-medium text-slate-500">
+            元标题 <span class="text-slate-300">(title tag)</span>
+          </label>
+          <div class="flex items-center gap-1.5">
+            <span id="title-char-count" class="char-count char-ok">0 / 60</span>
+            <button id="btn-title-auto" class="btn-auto hidden">↻ 自动</button>
+          </div>
+        </div>
+        <input id="cfg-title" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="自动从输入内容中提取...">
+        <div class="len-bar"><div id="title-bar-fill" class="len-bar-fill" style="width:0"></div></div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="text-xs font-medium text-slate-500">
+            元描述 <span class="text-slate-300">(meta description)</span>
+          </label>
+          <div class="flex items-center gap-1.5">
+            <span id="desc-char-count" class="char-count char-ok">0 / 160</span>
+            <button id="btn-desc-auto" class="btn-auto hidden">↻ 自动</button>
+          </div>
+        </div>
+        <input id="cfg-desc" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="自动从输入内容中提取...">
+        <div class="len-bar"><div id="desc-bar-fill" class="len-bar-fill" style="width:0"></div></div>
+      </div>
+    </div>
+
+    <!-- Row 1: main fields -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          文章 Slug <span class="text-slate-300">(驱动封面和CDN)</span>
+        </label>
+        <input id="cfg-slug" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="blender-alternatives">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          作者 <span class="text-slate-300">(author)</span>
+        </label>
+        <input id="cfg-author" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="Chelsey">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          头像 URL <span class="text-slate-300">(随作者自动生成)</span>
+        </label>
+        <input id="cfg-avatar" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="https://cdn.meshy.ai/.../chelsey.webp">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          封面图 URL <span class="text-slate-300">(随Slug自动生成)</span>
+        </label>
+        <input id="cfg-cover" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="https://cdn.meshy.ai/.../slug-cover.webp">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          发布日期 <span class="text-slate-300">(date)</span>
+        </label>
+        <input id="cfg-date" type="date"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow">
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">
+          图片 CDN 路径 <span class="text-slate-300">(随Slug自动生成)</span>
+        </label>
+        <input id="cfg-cdn" type="text"
+          class="w-full border border-slate-200 rounded-md px-2.5 py-1.5 text-sm bg-white transition-shadow"
+          placeholder="https://cdn.meshy.ai/landing-assets/blog/slug">
+      </div>
+    </div>
+
+    <!-- Row 2: tag pills -->
+    <div class="flex items-center gap-2 flex-wrap mb-3">
+      <span class="text-xs font-medium text-slate-500 flex-shrink-0">标签 (tag)</span>
+      <div id="tag-pills" class="flex flex-wrap gap-1.5"></div>
+      <input type="hidden" id="cfg-tag">
+    </div>
+
+    <!-- SERP Preview (NEW) -->
+    <div>
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-xs font-medium text-slate-400 tracking-wide">谷歌搜索预览</span>
+        <div class="flex-1 h-px bg-slate-100"></div>
+      </div>
+      <div class="serp-card">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:2px">
+          <svg width="18" height="18" viewBox="0 0 18 18" style="flex-shrink:0">
+            <rect width="18" height="18" rx="9" fill="#6366f1"/>
+            <text x="9" y="13" text-anchor="middle" font-size="10" font-family="arial,sans-serif" font-weight="bold" fill="white">M</text>
+          </svg>
+          <div>
+            <div class="serp-site">Meshy</div>
+            <div id="serp-url" class="serp-url">www.meshy.ai › blog › (slug)</div>
+          </div>
+        </div>
+        <div id="serp-title" class="serp-title is-empty" style="color:#94a3b8;font-style:italic;font-size:16px">(无标题)</div>
+        <div id="serp-desc"  class="serp-desc"           style="color:#94a3b8;font-style:italic">(无描述)</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Editor -->
+  <div class="flex flex-1 min-h-0">
+
+    <!-- Input Panel -->
+    <div class="flex-1 flex flex-col border-r border-slate-700 min-w-0">
+      <div class="bg-[#181825] px-4 py-2 flex items-center justify-between flex-shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span class="text-xs font-medium text-slate-400 ml-1">飞书 Markdown 输入</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span id="input-count" class="text-xs text-slate-600"></span>
+          <button id="btn-paste"
+            class="text-xs text-slate-400 hover:text-slate-200 transition-colors px-2 py-0.5 rounded border border-slate-700 hover:border-slate-500">
+            粘贴
+          </button>
+          <button id="btn-clear" class="text-xs text-slate-400 hover:text-rose-400 transition-colors">
+            清空
+          </button>
+        </div>
+      </div>
+      <textarea
+        id="input"
+        class="code-area flex-1 w-full bg-[#1e1e2e] text-[#cdd6f4] p-4 resize-none min-h-0"
+        placeholder="粘贴飞书导出的 Markdown 内容..."
+        spellcheck="false"
+      ></textarea>
+    </div>
+
+    <!-- Output Panel -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <div class="bg-[#181825] px-4 py-2 flex items-center justify-between flex-shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span class="text-xs font-medium text-slate-400 ml-1">MDX 输出</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="output-count" class="text-xs text-slate-600"></span>
+          <button id="btn-copy"
+            class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 rounded transition-colors">
+            复制
+          </button>
+          <button id="btn-download"
+            class="text-xs bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1 rounded transition-colors">
+            下载 .mdx
+          </button>
+        </div>
+      </div>
+      <textarea
+        id="output"
+        class="code-area flex-1 w-full bg-[#1e1e2e] text-[#a6e3a1] p-4 resize-none min-h-0"
+        readonly
+        spellcheck="false"
+        placeholder="转换后的 MDX 将显示在这里..."
+      ></textarea>
+    </div>
+
+  </div>
+
+  <script>
+    // ============================================================
+    // TAG DEFINITIONS
+    // ============================================================
+
+    const TAGS = [
+      { value: 'user-stories',     label: 'User Stories' },
+      { value: 'announcements',    label: 'Announcements' },
+      { value: 'events',           label: 'Events' },
+      { value: 'news',             label: 'News' },
+      { value: 'prompt-guide',     label: 'Prompt Guide' },
+      { value: 'workflow',         label: 'Workflow' },
+      { value: '3d-printing',      label: '3D Printing' },
+      { value: 'game-development', label: 'Game Development' },
+      { value: 'xr',               label: 'XR' },
+      { value: 'image-to-3d',      label: 'Image to 3D' },
+      { value: 'text-to-3d',       label: 'Text to 3D' },
+      { value: 'ai-texturing',     label: 'AI Texturing' },
+      { value: 'animation',        label: 'Animation' },
+      { value: 'comparisons',      label: 'Comparisons' },
+      { value: 'insights',         label: 'Insights' },
+    ];
+
+    // ============================================================
+    // CONVERSION LOGIC
+    // ============================================================
+
+    function fixEncoding(text) {
+      return text
+        .replace(/â€"/g, '\u2014')
+        .replace(/â€"/g, '\u2013')
+        .replace(/â€™/g, '\u2019')
+        .replace(/â€˜/g, '\u2018')
+        .replace(/â€œ/g, '\u201C')
+        .replace(/â€\x9D/g, '\u201D')
+        .replace(/â€¢/g, '\u2022')
+        .replace(/â€¦/g, '\u2026')
+        .replace(/â­\x90/g, '\u2B50')
+        .replace(/Â\u00A0/g, '\u00A0')
+        .replace(/Ã©/g, '\u00E9')
+        .replace(/Ã /g, '\u00E0')
+        .replace(/Ã¨/g, '\u00E8')
+        .replace(/Ã¼/g, '\u00FC')
+        .replace(/Ã¶/g, '\u00F6')
+        .replace(/Ã¤/g, '\u00E4');
+    }
+
+    function decodeHtmlEntities(text) {
+      return text
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&#x([0-9a-fA-F]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+    }
+
+    function fixEscapedMarkdown(text) {
+      return text.replace(/\\([\[\](){}])/g, '$1');
+    }
+
+    function extractMetaAndContent(text) {
+      const lines = text.split('\n');
+      let i = 0;
+      const meta = {};
+
+      while (i < lines.length && lines[i].trim() === '') i++;
+      if (i >= lines.length || !lines[i].startsWith('>')) return { meta: {}, content: text };
+
+      const blockquoteLines = [];
+      while (i < lines.length && lines[i].startsWith('>')) {
+        blockquoteLines.push(lines[i]);
+        i++;
+      }
+
+      let currentKey = null, currentValue = '';
+      function saveEntry() { if (currentKey) meta[currentKey] = currentValue.trim(); }
+
+      for (const line of blockquoteLines) {
+        const stripped = line.replace(/^>\s?/, '');
+        const match = stripped.match(/^\*\*(.+?)[:：]\s*\*\*\s*(.*)/);
+        if (match) {
+          saveEntry();
+          currentKey = match[1].trim();
+          currentValue = match[2].trim();
+        } else if (currentKey && stripped.trim()) {
+          currentValue += ' ' + stripped.trim();
+        }
+      }
+      saveEntry();
+
+      return { meta, content: lines.slice(i).join('\n').replace(/^\n+/, '') };
+    }
+
+    function extractRelated(text) {
+      const relatedRegex = /\n##\s*Related Posts\s*\n([\s\S]*?)$/i;
+      const match = text.match(relatedRegex);
+      if (!match) return { related: [], text };
+
+      const related = (match[1].match(/https?:\/\/[^\s\n\]>)]+/g) || [])
+        .map(url => { const m = url.match(/\/blog\/([^/\s\]>)?#]+)/); return m ? m[1] : null; })
+        .filter(Boolean)
+        .filter((v, i, arr) => arr.indexOf(v) === i);
+
+      return { related, text: text.replace(relatedRegex, '').trimEnd() };
+    }
+
+    function shiftHeadings(text) {
+      return text.replace(/^(#{2,})( )/gm, (_, hashes, sp) => hashes.slice(1) + sp);
+    }
+
+    function transformMarkdown(text) {
+      text = text.replace(/^(\s*)\*([ \t]+)/gm, '$1-$2');
+
+      const saved = [];
+      text = text.replace(/\*{3}([^*\n]+?)\*{3}/g, m => {
+        saved.push(`***${m.slice(3, -3).trim()}***`);
+        return `\x00S${saved.length-1}\x00`;
+      });
+      text = text.replace(/\*{2}([^*\n]+?)\*{2}/g, m => {
+        saved.push(`**${m.slice(2, -2).trim()}**`);
+        return `\x00S${saved.length-1}\x00`;
+      });
+      text = text.replace(/\*([^*\n]+?)\*/g, (_, inner) => `_${inner}_`);
+      text = text.replace(/\x00S(\d+)\x00/g, (_, i) => saved[i]);
+
+      return text;
+    }
+
+    function tightenLists(text) {
+      const isListItem = line => /^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S/.test(line);
+      const lines = text.split('\n');
+      const out = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === '') {
+          let prev = i - 1;
+          while (prev >= 0 && lines[prev].trim() === '') prev--;
+          let next = i + 1;
+          while (next < lines.length && lines[next].trim() === '') next++;
+          if (prev >= 0 && isListItem(lines[prev]) && next < lines.length && isListItem(lines[next])) {
+            continue;
+          }
+        }
+        out.push(lines[i]);
+      }
+
+      return out.join('\n');
+    }
+
+    function altToSlug(alt) {
+      const trimmed = alt.trim();
+      if (!trimmed) return ' ';
+      return trimmed
+        .toLowerCase()
+        .replace(/[''`]/g, '')
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .trim()
+        .replace(/[\s-]+/g, '-');
+    }
+
+    function transformImages(text, cdnBase) {
+      const base = cdnBase ? cdnBase.replace(/\/$/, '') : '';
+
+      return text.replace(
+        /!\[([^\]]*)\]\(<?((?:images\/[^>)\s\n]+)|(?:https?:\/\/[^>)\s\n]+))>?\)/g,
+        (match, alt, url) => {
+          const cleanUrl = url.trim();
+
+          if (cleanUrl.startsWith('images/')) {
+            if (!base) return `![${alt}](${cleanUrl})`;
+            const filename = cleanUrl.split('/').pop();
+            return `![${alt}](${base}/${filename})`;
+          }
+
+          if (cleanUrl.includes('feishu.cn') || cleanUrl.includes('larksuite.com')) {
+            if (!base) return match;
+            const slug = altToSlug(alt);
+            return `![${alt}](${base}/${slug}.webp)`;
+          }
+
+          return match;
+        }
+      );
+    }
+
+    function formatDate(dateStr) {
+      if (!dateStr) return '';
+      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      const [year, month, day] = dateStr.split('-').map(Number);
+      if (!year || !month || !day) return '';
+      return `${months[month - 1]} ${day}, ${year}`;
+    }
+
+    function escapeYaml(str) {
+      return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
+    function generateFrontmatter({ title, description, cover, author, avatar, date, tag, related }) {
+      const relatedYaml = related.length > 0
+        ? `related: [\n${related.map(r => `  "${r}",`).join('\n')}\n]`
+        : `related: []`;
+      return `---
+title: "${escapeYaml(title)}"
+description: "${escapeYaml(description)}"
+cover: "${cover}"
+author: "${author}"
+avatar: "${avatar}"
+date: "${date}"
+tag: "${tag}"
+${relatedYaml}
+---`;
+    }
+
+    function getMeta(meta, ...keys) {
+      for (const key of keys) {
+        if (meta[key] !== undefined) return meta[key];
+        const lk = key.toLowerCase();
+        for (const k of Object.keys(meta)) {
+          if (k.toLowerCase() === lk) return meta[k];
+        }
+      }
+      return '';
+    }
+
+    /** Main conversion function. */
+    function convert(input, config) {
+      if (!input.trim()) return '';
+
+      let text = fixEncoding(input);
+      text = decodeHtmlEntities(text);
+      text = fixEscapedMarkdown(text);
+
+      const { meta, content: afterMeta } = extractMetaAndContent(text);
+      text = afterMeta;
+
+      // Auto-fill SEO fields from parsed meta (side effect, intentional)
+      updateAutoFields(meta);
+
+      const { related, text: afterRelated } = extractRelated(text);
+      text = afterRelated;
+
+      text = shiftHeadings(text);
+      text = transformMarkdown(text);
+      text = tightenLists(text);
+      text = transformImages(text, config.cdnBase);
+
+      // Read title/desc from UI after potential auto-fill above
+      const title = document.getElementById('cfg-title').value ||
+        getMeta(meta, 'Title Tag / Headline', 'Title Tag', 'Headline', 'Title');
+      const description = document.getElementById('cfg-desc').value ||
+        getMeta(meta, 'Meta Description', 'Description', 'Meta description');
+
+      const frontmatter = generateFrontmatter({
+        title,
+        description,
+        cover:   config.cover,
+        author:  config.author,
+        avatar:  config.avatar,
+        date:    formatDate(config.date),
+        tag:     config.tag,
+        related,
+      });
+
+      return `${frontmatter}\n\n${text.trim()}\n`;
+    }
+
+    // ============================================================
+    // CONFIG PERSISTENCE
+    // ============================================================
+
+    const CONFIG_KEYS = ['title', 'desc', 'slug', 'author', 'avatar', 'cover', 'date', 'cdn'];
+    const STORAGE_KEY = 'meshy-feishu-mdx-config';
+
+    function saveConfig() {
+      const cfg = {};
+      for (const k of CONFIG_KEYS) cfg[k] = document.getElementById(`cfg-${k}`).value;
+      cfg.tag = document.getElementById('cfg-tag').value;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+    }
+
+    function loadConfig() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        for (const k of CONFIG_KEYS) {
+          if (saved[k]) document.getElementById(`cfg-${k}`).value = saved[k];
+        }
+        if (saved.title) {
+          titleAutoMode = false;
+          document.getElementById('btn-title-auto').classList.remove('hidden');
+          updateCharCount('title');
+        }
+        if (saved.desc) {
+          descAutoMode = false;
+          document.getElementById('btn-desc-auto').classList.remove('hidden');
+          updateCharCount('desc');
+        }
+        if (saved.tag) selectTag(saved.tag, false);
+        updateSerpPreview();
+      } catch (_) {}
+    }
+
+    function getConfig() {
+      return {
+        author:  document.getElementById('cfg-author').value,
+        avatar:  document.getElementById('cfg-avatar').value,
+        cover:   document.getElementById('cfg-cover').value,
+        tag:     document.getElementById('cfg-tag').value,
+        date:    document.getElementById('cfg-date').value,
+        cdnBase: document.getElementById('cfg-cdn').value,
+      };
+    }
+
+    // ============================================================
+    // AUTO-FILL LOGIC
+    // ============================================================
+
+    const MESHY_BLOG_BASE = 'https://cdn.meshy.ai/landing-assets/blog/';
+    const AVATAR_BASE     = 'https://cdn.meshy.ai/landing-assets/images/avatars/';
+    const COVER_RE  = /^https:\/\/cdn\.meshy\.ai\/landing-assets\/blog\/[^/]*\/[^/]*-cover\.webp$/;
+    const CDN_RE    = /^https:\/\/cdn\.meshy\.ai\/landing-assets\/blog\/[^/]*\/?$/;
+    const AVATAR_RE = /^https:\/\/cdn\.meshy\.ai\/landing-assets\/images\/avatars\/.+\.webp$/;
+
+    function updateFromSlug(slug) {
+      if (!slug.trim()) return;
+      const coverEl = document.getElementById('cfg-cover');
+      const cdnEl   = document.getElementById('cfg-cdn');
+      if (!coverEl.value || COVER_RE.test(coverEl.value)) {
+        coverEl.value = `${MESHY_BLOG_BASE}${slug}/${slug}-cover.webp`;
+      }
+      if (!cdnEl.value || CDN_RE.test(cdnEl.value)) {
+        cdnEl.value = `${MESHY_BLOG_BASE}${slug}`;
+      }
+    }
+
+    function updateAvatarFromAuthor(name) {
+      if (!name.trim()) return;
+      const avatarEl = document.getElementById('cfg-avatar');
+      if (!avatarEl.value || AVATAR_RE.test(avatarEl.value)) {
+        avatarEl.value = `${AVATAR_BASE}${name.trim().toLowerCase()}.webp`;
+      }
+    }
+
+    // ============================================================
+    // SEO FIELDS
+    // ============================================================
+
+    let titleAutoMode = true;
+    let descAutoMode  = true;
+
+    function updateCharCount(fieldId) {
+      const cfg = {
+        title: { limit: 60, warnAt: 51, countEl: 'title-char-count', barEl: 'title-bar-fill' },
+        desc:  { limit: 160, warnAt: 131, countEl: 'desc-char-count', barEl: 'desc-bar-fill' },
+      };
+      const { limit, warnAt, countEl, barEl } = cfg[fieldId];
+      const len = document.getElementById(`cfg-${fieldId}`).value.length;
+
+      const el = document.getElementById(countEl);
+      el.textContent = `${len} / ${limit}`;
+      el.className = 'char-count ' + (len > limit ? 'char-over' : len >= warnAt ? 'char-warn' : 'char-ok');
+
+      const pct = Math.min(len / limit, 1) * 100;
+      const fill = document.getElementById(barEl);
+      fill.style.width = pct + '%';
+      fill.style.backgroundColor = len > limit ? '#ef4444' : len >= warnAt ? '#f59e0b' : '#22c55e';
+    }
+
+    function updateSerpPreview() {
+      const title = document.getElementById('cfg-title').value.trim();
+      const desc  = document.getElementById('cfg-desc').value.trim();
+      const slug  = document.getElementById('cfg-slug').value.trim();
+
+      document.getElementById('serp-url').textContent =
+        'www.meshy.ai \u203a blog \u203a ' + (slug || '(slug)');
+
+      const titleEl = document.getElementById('serp-title');
+      if (title) {
+        titleEl.textContent = title;
+        titleEl.classList.remove('is-empty');
+        titleEl.style.cssText = 'color:#1a0dab;font-style:normal;font-size:20px';
+      } else {
+        titleEl.textContent = '(无标题)';
+        titleEl.classList.add('is-empty');
+        titleEl.style.cssText = 'color:#94a3b8;font-style:italic;font-size:16px';
+      }
+
+      const descEl = document.getElementById('serp-desc');
+      if (desc) {
+        descEl.textContent = desc;
+        descEl.style.cssText = 'color:#4d5156;font-style:normal';
+      } else {
+        descEl.textContent = '(无描述)';
+        descEl.style.cssText = 'color:#94a3b8;font-style:italic';
+      }
+    }
+
+    function updateAutoFields(meta) {
+      if (titleAutoMode) {
+        const extracted = getMeta(meta, 'Title Tag / Headline', 'Title Tag', 'Headline', 'Title');
+        if (extracted) {
+          document.getElementById('cfg-title').value = extracted;
+          updateCharCount('title');
+        }
+      }
+      if (descAutoMode) {
+        const extracted = getMeta(meta, 'Meta Description', 'Description', 'Meta description');
+        if (extracted) {
+          document.getElementById('cfg-desc').value = extracted;
+          updateCharCount('desc');
+        }
+      }
+      updateSerpPreview();
+    }
+
+    // ============================================================
+    // TAG SELECTOR
+    // ============================================================
+
+    function selectTag(value, triggerSave = true) {
+      document.getElementById('cfg-tag').value = value;
+      document.querySelectorAll('.tag-pill').forEach(btn => {
+        btn.classList.toggle('selected', btn.dataset.value === value);
+      });
+      if (triggerSave) { saveConfig(); scheduleConvert(); }
+    }
+
+    function buildTagPills() {
+      const container = document.getElementById('tag-pills');
+      for (const { value, label } of TAGS) {
+        const btn = document.createElement('button');
+        btn.className = 'tag-pill';
+        btn.dataset.value = value;
+        btn.textContent = label;
+        btn.addEventListener('click', () => selectTag(value));
+        container.appendChild(btn);
+      }
+    }
+
+    // ============================================================
+    // UI
+    // ============================================================
+
+    let convertTimer = null;
+
+    function scheduleConvert() {
+      clearTimeout(convertTimer);
+      convertTimer = setTimeout(runConvert, 80);
+    }
+
+    function runConvert() {
+      const input = document.getElementById('input').value;
+      const result = convert(input, getConfig());
+      document.getElementById('output').value = result;
+      document.getElementById('input-count').textContent =
+        input.length ? `${input.length.toLocaleString()} 字符` : '';
+      document.getElementById('output-count').textContent =
+        result.length ? `${result.length.toLocaleString()} 字符` : '';
+      if (!input.trim()) updateSerpPreview();
+    }
+
+    function setStatus(msg, ms = 2500) {
+      const el = document.getElementById('status');
+      el.textContent = msg;
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.textContent = ''; }, ms);
+    }
+
+    function slugFromOutput(output) {
+      const manualSlug = document.getElementById('cfg-slug').value.trim();
+      if (manualSlug) return manualSlug + '.mdx';
+      const m = output.match(/^title:\s*"(.+)"/m);
+      if (!m) return 'article.mdx';
+      return m[1].toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 80) + '.mdx';
+    }
+
+    // ============================================================
+    // BOOT
+    // ============================================================
+
+    document.addEventListener('DOMContentLoaded', () => {
+      buildTagPills();
+      loadConfig();
+
+      const dateEl = document.getElementById('cfg-date');
+      if (!dateEl.value) dateEl.value = new Date().toISOString().slice(0, 10);
+
+      const inputEl = document.getElementById('input');
+      inputEl.addEventListener('input', scheduleConvert);
+      inputEl.addEventListener('paste', () => setTimeout(runConvert, 20));
+
+      // Generic config field events (save + re-convert) — excludes title/desc (handled separately)
+      for (const k of CONFIG_KEYS.filter(k => k !== 'title' && k !== 'desc')) {
+        const el = document.getElementById(`cfg-${k}`);
+        el.addEventListener('input',  () => { saveConfig(); scheduleConvert(); });
+        el.addEventListener('change', () => { saveConfig(); scheduleConvert(); });
+      }
+
+      // Slug → auto-fill cover + CDN + SERP preview
+      document.getElementById('cfg-slug').addEventListener('input', function () {
+        updateFromSlug(this.value);
+        updateSerpPreview();
+        saveConfig();
+        scheduleConvert();
+      });
+
+      // Author → auto-fill avatar
+      document.getElementById('cfg-author').addEventListener('input', function () {
+        updateAvatarFromAuthor(this.value);
+        saveConfig();
+        scheduleConvert();
+      });
+
+      // Title field — manual edit disables auto-fill
+      document.getElementById('cfg-title').addEventListener('input', function () {
+        titleAutoMode = false;
+        document.getElementById('btn-title-auto').classList.remove('hidden');
+        updateCharCount('title');
+        updateSerpPreview();
+        saveConfig();
+        scheduleConvert();
+      });
+
+      // Desc field — manual edit disables auto-fill
+      document.getElementById('cfg-desc').addEventListener('input', function () {
+        descAutoMode = false;
+        document.getElementById('btn-desc-auto').classList.remove('hidden');
+        updateCharCount('desc');
+        updateSerpPreview();
+        saveConfig();
+        scheduleConvert();
+      });
+
+      // Reset title to auto
+      document.getElementById('btn-title-auto').addEventListener('click', () => {
+        titleAutoMode = true;
+        document.getElementById('cfg-title').value = '';
+        document.getElementById('btn-title-auto').classList.add('hidden');
+        updateCharCount('title');
+        updateSerpPreview();
+        saveConfig();
+        scheduleConvert();
+      });
+
+      // Reset desc to auto
+      document.getElementById('btn-desc-auto').addEventListener('click', () => {
+        descAutoMode = true;
+        document.getElementById('cfg-desc').value = '';
+        document.getElementById('btn-desc-auto').classList.add('hidden');
+        updateCharCount('desc');
+        updateSerpPreview();
+        saveConfig();
+        scheduleConvert();
+      });
+
+      document.getElementById('btn-paste').addEventListener('click', async () => {
+        try {
+          inputEl.value = await navigator.clipboard.readText();
+          runConvert();
+          setStatus('✓ 已粘贴');
+        } catch (_) {
+          setStatus('粘贴失败，请直接粘贴到输入框');
+        }
+      });
+
+      document.getElementById('btn-clear').addEventListener('click', () => {
+        inputEl.value = '';
+        document.getElementById('output').value = '';
+        document.getElementById('input-count').textContent = '';
+        document.getElementById('output-count').textContent = '';
+      });
+
+      document.getElementById('btn-copy').addEventListener('click', async () => {
+        const out = document.getElementById('output').value;
+        if (!out) { setStatus('没有内容可复制'); return; }
+        try {
+          await navigator.clipboard.writeText(out);
+          setStatus('✓ 已复制到剪贴板');
+        } catch (_) {
+          document.getElementById('output').select();
+          document.execCommand('copy');
+          setStatus('✓ 已复制');
+        }
+      });
+
+      document.getElementById('btn-download').addEventListener('click', () => {
+        const out = document.getElementById('output').value;
+        if (!out) { setStatus('没有内容可下载'); return; }
+        const filename = slugFromOutput(out);
+        const blob = new Blob([out], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setStatus(`✓ 已下载 ${filename}`);
+      });
+    });
+  </script>
+</body>
+</html>
